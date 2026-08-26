@@ -27,17 +27,17 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     metadataBase: new URL(origin),
-    title: "RTL Forge — Block Diagram to SystemVerilog",
+    title: "Diagram to RTL — Block Diagram to SystemVerilog",
     description:
       "포트가 있는 블록 다이어그램을 설계하고 검증 가능한 SystemVerilog RTL로 변환하는 프로토타입입니다.",
     openGraph: {
-      title: "RTL Forge",
+      title: "Diagram to RTL",
       description: "Typed block diagrams to synthesizable SystemVerilog.",
       images: [socialImage],
     },
     twitter: {
       card: "summary_large_image",
-      title: "RTL Forge",
+      title: "Diagram to RTL",
       description: "Typed block diagrams to synthesizable SystemVerilog.",
       images: [socialImage],
     },
