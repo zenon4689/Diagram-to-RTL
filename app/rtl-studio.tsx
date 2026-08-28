@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { strToU8, zipSync } from "fflate";
 import {
   Background,
@@ -1907,6 +1916,12 @@ function downloadBlob(filename: string, blob: Blob) {
   URL.revokeObjectURL(url);
 }
 
+const OUTPUT_CONSOLE_MIN_HEIGHT = 160;
+const OUTPUT_CONSOLE_DEFAULT_HEIGHT = 280;
+const CANVAS_MIN_HEIGHT = 200;
+const CANVAS_TOOLBAR_HEIGHT = 42;
+const OUTPUT_RESIZER_HEIGHT = 9;
+
 function StudioInner() {
   const { screenToFlowPosition } = useReactFlow<DesignNode, DesignEdge>();
   const [nodes, setNodes, onNodesChange] = useNodesState<DesignNode>(
@@ -1925,6 +1940,11 @@ function StudioInner() {
     useState<NonNullable<PortDefinition["role"]>>("data");
   const [newPortWidth, setNewPortWidth] = useState(16);
   const [bottomTab, setBottomTab] = useState<"rtl" | "diagnostics">("rtl");
+  const [outputConsoleHeight, setOutputConsoleHeight] = useState(
+    OUTPUT_CONSOLE_DEFAULT_HEIGHT,
+  );
+  const [outputConsoleMaxHeight, setOutputConsoleMaxHeight] = useState(520);
+  const [isOutputResizing, setIsOutputResizing] = useState(false);
   const [buildState, setBuildState] = useState<BuildState>("ready");
   const [artifacts, setArtifacts] = useState<Artifact[]>(() =>
     emitArtifacts(initialNodes, initialEdges),
@@ -1941,6 +1961,11 @@ function StudioInner() {
   const redoRef = useRef<GraphSnapshot[]>([]);
   const historyTransactionRef = useRef(false);
   const nodeDragHistoryRef = useRef(false);
+  const centerWorkspaceRef = useRef<HTMLElement | null>(null);
+  const outputResizeRef = useRef<{
+    startY: number;
+    startHeight: number;
+  } | null>(null);
   const [historyDepth, setHistoryDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
 
@@ -1994,6 +2019,18 @@ function StudioInner() {
     selectedNodeId,
   });
   currentGraphRef.current = { nodes, edges, selectedNodeId };
+
+  const getOutputConsoleMaxHeight = useCallback(() => {
+    const workspaceHeight =
+      centerWorkspaceRef.current?.clientHeight ?? window.innerHeight - 90;
+    return Math.max(
+      OUTPUT_CONSOLE_MIN_HEIGHT,
+      workspaceHeight -
+        CANVAS_TOOLBAR_HEIGHT -
+        CANVAS_MIN_HEIGHT -
+        OUTPUT_RESIZER_HEIGHT,
+    );
+  }, []);
 
   function cloneSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
     return {
@@ -2066,6 +2103,85 @@ function StudioInner() {
     window.addEventListener("keydown", handleHistoryShortcut);
     return () => window.removeEventListener("keydown", handleHistoryShortcut);
   }, []);
+
+  useEffect(() => {
+    const workspace = centerWorkspaceRef.current;
+    if (!workspace) return;
+
+    function updateOutputConsoleBounds() {
+      const maxHeight = getOutputConsoleMaxHeight();
+      setOutputConsoleMaxHeight(maxHeight);
+      setOutputConsoleHeight((height) => Math.min(height, maxHeight));
+    }
+
+    updateOutputConsoleBounds();
+    const resizeObserver = new ResizeObserver(updateOutputConsoleBounds);
+    resizeObserver.observe(workspace);
+
+    return () => resizeObserver.disconnect();
+  }, [getOutputConsoleMaxHeight]);
+
+  useEffect(
+    () => () => document.body.classList.remove("output-panel-resizing"),
+    [],
+  );
+
+  function clampOutputConsoleHeight(height: number) {
+    return Math.min(
+      getOutputConsoleMaxHeight(),
+      Math.max(OUTPUT_CONSOLE_MIN_HEIGHT, height),
+    );
+  }
+
+  function handleOutputResizeStart(
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    outputResizeRef.current = {
+      startY: event.clientY,
+      startHeight: outputConsoleHeight,
+    };
+    setIsOutputResizing(true);
+    document.body.classList.add("output-panel-resizing");
+  }
+
+  function handleOutputResizeMove(
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) {
+    const resizeState = outputResizeRef.current;
+    if (!resizeState) return;
+    const nextHeight =
+      resizeState.startHeight + resizeState.startY - event.clientY;
+    setOutputConsoleHeight(clampOutputConsoleHeight(nextHeight));
+  }
+
+  function handleOutputResizeEnd(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!outputResizeRef.current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    outputResizeRef.current = null;
+    setIsOutputResizing(false);
+    document.body.classList.remove("output-panel-resizing");
+  }
+
+  function handleOutputResizeKeyDown(
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) {
+    let nextHeight = outputConsoleHeight;
+    if (event.key === "ArrowUp") nextHeight += 24;
+    else if (event.key === "ArrowDown") nextHeight -= 24;
+    else if (event.key === "PageUp") nextHeight += 80;
+    else if (event.key === "PageDown") nextHeight -= 80;
+    else if (event.key === "Home") nextHeight = OUTPUT_CONSOLE_MIN_HEIGHT;
+    else if (event.key === "End") nextHeight = outputConsoleMaxHeight;
+    else return;
+
+    event.preventDefault();
+    setOutputConsoleHeight(clampOutputConsoleHeight(nextHeight));
+  }
 
   function handleNodesChange(changes: NodeChange<DesignNode>[]) {
     const startsDrag = changes.some(
@@ -2608,7 +2724,15 @@ function StudioInner() {
           </div>
         </aside>
 
-        <section className="center-workspace">
+        <section
+          className="center-workspace"
+          ref={centerWorkspaceRef}
+          style={
+            {
+              "--output-console-height": outputConsoleHeight + "px",
+            } as CSSProperties
+          }
+        >
           <div className="canvas-toolbar">
             <div className="canvas-breadcrumb">
               <Box size={15} />
@@ -2863,6 +2987,33 @@ function StudioInner() {
                 <span><i className="wire-sample wire-data" />DATA/BUS</span>
               </div>
             </div>
+          </div>
+
+          <div
+            className={
+              "output-resizer " +
+              (isOutputResizing ? "output-resizer-active" : "")
+            }
+            role="separator"
+            aria-label="RTL 출력 영역 높이 조절"
+            aria-orientation="horizontal"
+            aria-valuemin={OUTPUT_CONSOLE_MIN_HEIGHT}
+            aria-valuemax={Math.round(outputConsoleMaxHeight)}
+            aria-valuenow={Math.round(outputConsoleHeight)}
+            tabIndex={0}
+            title="위아래로 드래그하여 RTL 영역 높이 조절 · 더블 클릭하여 초기화"
+            onPointerDown={handleOutputResizeStart}
+            onPointerMove={handleOutputResizeMove}
+            onPointerUp={handleOutputResizeEnd}
+            onPointerCancel={handleOutputResizeEnd}
+            onKeyDown={handleOutputResizeKeyDown}
+            onDoubleClick={() =>
+              setOutputConsoleHeight(
+                clampOutputConsoleHeight(OUTPUT_CONSOLE_DEFAULT_HEIGHT),
+              )
+            }
+          >
+            <span className="output-resizer-grip" />
           </div>
 
           <div className="output-console">
